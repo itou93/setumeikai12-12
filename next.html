@@ -1,0 +1,405 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>🚪 扉スキャン（MindAR）</title>
+
+  <script src="https://aframe.io/releases/1.4.2/aframe.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/gh/c-frame/aframe-extras@7.2.0/dist/aframe-extras.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/mind-ar@1.2.2/dist/mindar-image-aframe.prod.js"></script>
+
+  <style>
+    html, body {
+      margin: 0; padding: 0; width: 100vw; height: 100vh;
+      overflow: hidden; font-family: sans-serif; background: #000;
+    }
+    #ar-container, a-scene {
+      position: fixed !important; top: 0 !important; left: 0 !important;
+      width: 100vw !important; height: 100vh !important; z-index: 1 !important;
+    }
+    .mindar-ui-overlay, .mindar-ui-scanning { display: none !important; }
+
+    /* 左上の丸いフロアミニマップ */
+    #minimap-wrapper {
+      position: fixed; top: 14px; left: 14px;
+      width: 118px; height: 118px; border-radius: 50%;
+      background: rgba(15, 23, 42, 0.88);
+      border: 3px solid #38bdf8;
+      box-shadow: 0 6px 18px rgba(0, 0, 0, 0.55);
+      overflow: hidden; z-index: 10000;
+    }
+    #minimap-svg { width: 100%; height: 100%; }
+    .map-room {
+      fill: rgba(51, 65, 85, 0.85); stroke: #94a3b8; stroke-width: 1.5;
+      transition: all 0.3s ease;
+    }
+    .map-room.active {
+      fill: #10b981; stroke: #ffffff; stroke-width: 2.2;
+      filter: drop-shadow(0 0 6px #34d399);
+    }
+    .map-corridor.active {
+      fill: rgba(56, 189, 248, 0.45);
+      stroke: #38bdf8;
+      stroke-width: 1.5;
+    }
+    .map-label {
+      fill: #f8fafc; font-size: 9px; font-weight: bold;
+      text-anchor: middle; dominant-baseline: middle;
+    }
+    #minimap-badge {
+      position: fixed; top: 136px; left: 14px; width: 118px;
+      text-align: center; background: rgba(15, 23, 42, 0.85); color: #38bdf8;
+      font-size: 10px; font-weight: bold; padding: 3px 0;
+      border-radius: 10px; border: 1px solid #38bdf8; z-index: 10000;
+    }
+
+    /* 下部パネル＋共通3ボタン（上段2つ＋下段ホーム） */
+    #hud-panel {
+      position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%);
+      width: 92%; max-width: 420px; z-index: 9999;
+      background: rgba(15, 23, 42, 0.92); color: #fff;
+      padding: 12px 14px; border-radius: 18px; border: 2px solid #38bdf8;
+      text-align: center; box-shadow: 0 8px 24px rgba(0,0,0,0.45);
+    }
+    #hud-title { font-weight: bold; font-size: 14px; color: #38bdf8; margin-bottom: 4px; }
+    #hud-msg { font-size: 12px; color: #e2e8f0; margin: 0 0 10px 0; line-height: 1.4; }
+
+    .btn-row { display: flex; gap: 8px; justify-content: center; }
+    .btn {
+      flex: 1; border: none; border-radius: 12px;
+      padding: 11px 8px; font-weight: bold; font-size: 13px;
+      cursor: pointer; color: #fff; transition: transform 0.1s, opacity 0.2s;
+    }
+    .btn:active { transform: scale(0.97); }
+    .btn-door {
+      background: #0284c7;
+      outline: 2px solid #ffffff;
+    }
+    .btn-room {
+      background: #10b981;
+      box-shadow: 0 4px 12px rgba(16, 185, 129, 0.35);
+    }
+    .btn-home {
+      width: 100%;
+      margin-top: 8px;
+      background: #334155;
+      border: 1px solid #64748b;
+      padding: 9px 8px;
+      font-size: 13px;
+    }
+  </style>
+</head>
+<body>
+
+  <!-- 左上の丸いミニマップ -->
+  <div id="minimap-wrapper">
+    <svg id="minimap-svg" viewBox="0 0 120 120">
+      <circle cx="60" cy="60" r="56" fill="none" stroke="rgba(56,189,248,0.25)" stroke-width="1"/>
+      <rect id="map-corridor" class="map-corridor active" x="49" y="14" width="22" height="92" rx="4" fill="rgba(148,163,184,0.22)"/>
+      <text x="60" y="60" fill="#e2e8f0" font-size="7" text-anchor="middle" dominant-baseline="middle">廊下</text>
+
+      <rect id="map-room-senkou" class="map-room" x="12" y="24" width="33" height="32" rx="5"/>
+      <text x="28.5" y="40" class="map-label">穿孔室</text>
+
+      <rect id="map-room-densan" class="map-room" x="75" y="24" width="33" height="32" rx="5"/>
+      <text x="91.5" y="40" class="map-label">電算室</text>
+
+      <rect id="map-room-puro" class="map-room" x="26" y="68" width="68" height="30" rx="5"/>
+      <text x="60" y="83" class="map-label">プログラミング室</text>
+    </svg>
+  </div>
+  <div id="minimap-badge">現在地：廊下</div>
+
+  <div id="ar-container"></div>
+
+  <div id="hud-panel">
+    <div id="hud-title">🚪 扉マーカーをスキャン中</div>
+    <p id="hud-msg">ドアに貼られたマーカーにカメラをかざしてください</p>
+    <div class="btn-row">
+      <button id="door-btn" class="btn btn-door" onclick="stayDoorMode()">🚪 扉を読み取る</button>
+      <button id="room-btn" class="btn btn-room" onclick="goToRoomVPS()">🏠 部屋を読み取る</button>
+    </div>
+    <button id="home-btn" class="btn btn-home" onclick="goToMenu()">🏠 ホーム</button>
+  </div>
+
+  <script>
+    const DOORS_LIST = [
+      {
+        index: 0,
+        roomKey: "senkou",
+        name: "穿孔室",
+        model: "maya/zyougi_saisin.glb",
+        modelScale: "12 12 12",
+        modelPos: "-0.35 0.90 0.1",
+        modelRot: "0 0 0",
+        cardPos: "0 -0.05 0.12",
+        cardColor: "#2563eb",
+        cardTitle: "次の部屋：穿孔室",
+        cardText: "電子工作で作った作品に\nノートPCでプログラミングして動かす部屋だよ！",
+        arrowLabel: "このドアの中へ進む"
+      },
+      {
+        index: 1,
+        roomKey: "densan",
+        name: "電算室",
+        model: "maya/zyougi_saisin.glb",
+        modelScale: "12 12 12",
+        modelPos: "-0.35 0.90 0.1",
+        modelRot: "0 0 0",
+        cardPos: "0 -0.05 0.12",
+        cardColor: "#059669",
+        cardTitle: "次の部屋：電子計算機室",
+        cardText: "3DソフトでのCG制作や\n本格的な動画編集などに使われる部屋だよ！",
+        arrowLabel: "電算室の中へ進む"
+      },
+      {
+        index: 2,
+        roomKey: "puro",
+        name: "プログラミング室",
+        model: "maya/zyougi_saisin.glb",
+        modelScale: "12 12 12",
+        modelPos: "-0.35 0.90 0.1",
+        modelRot: "0 0 0",
+        cardPos: "0 -0.05 0.12",
+        cardColor: "#d97706",
+        cardTitle: "次の部屋：プログラミング室",
+        cardText: "プログラミングの基礎を学ぶ\n授業を受けるための部屋だよ！",
+        arrowLabel: "puroルームへ進む"
+      }
+    ];
+
+    const ROOM_NAMES = {
+      senkou: "穿孔室",
+      densan: "電算室",
+      puro: "プログラミング室"
+    };
+
+    const params = new URLSearchParams(window.location.search);
+    let currentVerifiedRoom = params.get('room') || "";
+
+    function syncMinimap() {
+      const corridorEl = document.getElementById('map-corridor');
+      ['senkou', 'densan', 'puro'].forEach(k => {
+        const el = document.getElementById(`map-room-${k}`);
+        if (el) el.classList.toggle('active', k === currentVerifiedRoom);
+      });
+
+      if (currentVerifiedRoom && ROOM_NAMES[currentVerifiedRoom]) {
+        if (corridorEl) corridorEl.classList.remove('active');
+        document.getElementById('minimap-badge').textContent = `直前の部屋：${ROOM_NAMES[currentVerifiedRoom]}`;
+      } else {
+        if (corridorEl) corridorEl.classList.add('active');
+        document.getElementById('minimap-badge').textContent = "現在地：廊下";
+      }
+    }
+
+    syncMinimap();
+
+    function stayDoorMode() {
+      const hudTitle = document.getElementById('hud-title');
+      const hudMsg = document.getElementById('hud-msg');
+      hudTitle.textContent = "🚪 扉マーカーをスキャン中";
+      hudTitle.style.color = "#38bdf8";
+      hudMsg.textContent = "ドアに貼られたマーカーにカメラをかざしてください";
+    }
+
+    function goToRoomVPS() {
+      const query = currentVerifiedRoom ? `?room=${currentVerifiedRoom}` : '';
+      window.location.assign(`vps.html${query}`);
+    }
+
+    function goToMenu() {
+      window.location.assign('menu.html');
+    }
+
+    function createCardDataURL(title, text, accentColor) {
+      const canvas = document.createElement('canvas');
+      canvas.width = 1024;
+      canvas.height = 560;
+      const ctx = canvas.getContext('2d');
+
+      const pad = 20, r = 44;
+      ctx.save();
+      ctx.beginPath();
+      ctx.roundRect(pad, pad, canvas.width - pad * 2, canvas.height - pad * 2, r);
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.96)';
+      ctx.fill();
+      ctx.lineWidth = 18;
+      ctx.strokeStyle = accentColor;
+      ctx.stroke();
+      ctx.clip();
+
+      ctx.fillStyle = accentColor;
+      ctx.fillRect(pad, pad, canvas.width - pad * 2, 140);
+
+      ctx.fillStyle = '#ffffff';
+      ctx.font = 'bold 58px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(title, canvas.width / 2, pad + 72);
+
+      ctx.fillStyle = '#1e293b';
+      ctx.font = 'bold 42px sans-serif';
+      const lines = text.split('\n');
+      const lineHeight = 76;
+      const startY = 345 - ((lines.length - 1) * lineHeight) / 2;
+      lines.forEach((line, i) => ctx.fillText(line, canvas.width / 2, startY + i * lineHeight));
+
+      ctx.restore();
+      return canvas.toDataURL('image/png');
+    }
+
+    function createChevronDataURL() {
+      const canvas = document.createElement('canvas');
+      canvas.width = 512;
+      canvas.height = 512;
+      const ctx = canvas.getContext('2d');
+
+      ctx.save();
+      ctx.translate(256, 256);
+
+      const drawChevronPath = () => {
+        ctx.beginPath();
+        ctx.moveTo(-85, -195);
+        ctx.lineTo(25, -195);
+        ctx.lineTo(175, 0);
+        ctx.lineTo(25, 195);
+        ctx.lineTo(-85, 195);
+        ctx.lineTo(65, 0);
+        ctx.closePath();
+      };
+
+      ctx.shadowColor = 'rgba(0, 0, 0, 0.45)';
+      ctx.shadowBlur = 18;
+      ctx.shadowOffsetY = 8;
+
+      drawChevronPath();
+      ctx.lineJoin = 'round';
+      ctx.lineWidth = 46;
+      ctx.strokeStyle = '#1d4ed8';
+      ctx.stroke();
+
+      ctx.shadowColor = 'transparent';
+      ctx.fillStyle = '#ffffff';
+      ctx.fill();
+
+      ctx.restore();
+      return canvas.toDataURL('image/png');
+    }
+
+    window.addEventListener('DOMContentLoaded', () => {
+      const hudTitle = document.getElementById('hud-title');
+      const hudMsg = document.getElementById('hud-msg');
+      const chevronUrl = createChevronDataURL();
+
+      let cardAssetsHTML = '';
+      let targetsHTML = '';
+
+      DOORS_LIST.forEach(door => {
+        const cardUrl = createCardDataURL(door.cardTitle, door.cardText, door.cardColor);
+        cardAssetsHTML += `<img id="door-card-img-${door.index}" src="${cardUrl}">`;
+
+        targetsHTML += `
+          <a-entity mindar-image-target="targetIndex: ${door.index}" id="target-${door.index}">
+            <a-entity
+              gltf-model="#door-char-asset"
+              animation-mixer="clip: *; loop: repeat;"
+              position="${door.modelPos}"
+              scale="${door.modelScale}"
+              rotation="${door.modelRot}">
+            </a-entity>
+
+            <a-plane
+              src="#door-card-img-${door.index}"
+              position="${door.cardPos}"
+              rotation="0 0 0"
+              width="2.65"
+              height="1.45"
+              material="shader: flat; transparent: true; side: double;">
+            </a-plane>
+
+            <a-entity id="bottom-depth-arrow-group-${door.index}" position="0 -1.05 0.1"></a-entity>
+          </a-entity>
+        `;
+      });
+
+      const container = document.getElementById('ar-container');
+      container.innerHTML = `
+        <a-scene
+          id="ar-scene"
+          mindar-image="imageTargetSrc: mind/doors.mind; autoStart: true; uiLoading: no; uiError: no; maxTrack: 1; warmupTolerance: 10; missTolerance: 8; filterMinCF: 0.0001; filterBeta: 0.005;"
+          color-space="sRGB"
+          renderer="colorManagement: true, physicallyCorrectLights: true"
+          vr-mode-ui="enabled: false"
+          device-orientation-permission-ui="enabled: false">
+
+          <a-assets>
+            <a-asset-item id="door-char-asset" src="maya/zyougi_saisin.glb"></a-asset-item>
+            <img id="door-chevron-img" src="${chevronUrl}">
+            ${cardAssetsHTML}
+          </a-assets>
+
+          <a-camera position="0 0 0" look-controls="enabled: false"></a-camera>
+          <a-entity light="type: ambient; color: #ffffff; intensity: 2.0;"></a-entity>
+          <a-entity light="type: directional; color: #ffffff; intensity: 1.0;" position="1 2 1"></a-entity>
+
+          ${targetsHTML}
+        </a-scene>
+      `;
+
+      DOORS_LIST.forEach(door => {
+        const arrowGroup = document.getElementById(`bottom-depth-arrow-group-${door.index}`);
+        for (let i = 0; i < 4; i++) {
+          const chev = document.createElement('a-plane');
+          chev.setAttribute('src', '#door-chevron-img');
+          chev.setAttribute('width', '0.62');
+          chev.setAttribute('height', '0.62');
+          chev.setAttribute('material', 'shader: flat; transparent: true; side: double;');
+
+          const yPos = -(i * 0.08);
+          const zPos = 0.15 - (i * 0.30);
+          chev.setAttribute('position', `0 ${yPos.toFixed(2)} ${zPos.toFixed(2)}`);
+          chev.setAttribute('rotation', '-55 0 90');
+
+          chev.setAttribute('animation__wave', {
+            property: 'scale',
+            from: '0.90 0.90 0.90',
+            to: '1.16 1.16 1.16',
+            dir: 'alternate',
+            dur: 450,
+            delay: i * 160,
+            easing: 'easeInOutSine',
+            loop: true
+          });
+
+          arrowGroup.appendChild(chev);
+        }
+      });
+
+      const sceneEl = document.getElementById('ar-scene');
+      const attachEvents = () => {
+        DOORS_LIST.forEach(door => {
+          const targetEl = document.getElementById(`target-${door.index}`);
+          if (!targetEl) return;
+
+          targetEl.addEventListener('targetFound', () => {
+            hudTitle.textContent = `✨ ${door.cardTitle}`;
+            hudTitle.style.color = "#34d399";
+            hudMsg.textContent = `${door.arrowLabel}（中に入ったら「🏠 部屋を読み取る」を押してね）`;
+          });
+
+          targetEl.addEventListener('targetLost', () => {
+            hudTitle.textContent = "🚪 扉マーカーをスキャン中";
+            hudTitle.style.color = "#38bdf8";
+            hudMsg.textContent = "ドアに貼られたマーカーにカメラをかざしてください";
+          });
+        });
+      };
+
+      if (sceneEl.hasLoaded) attachEvents();
+      else sceneEl.addEventListener('loaded', attachEvents);
+    });
+  </script>
+</body>
+</html>

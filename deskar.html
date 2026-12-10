@@ -1,0 +1,813 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="utf-8">
+    <!--スマホの画面サイズに合わせて表示を調整して、ピンチアウトを禁止する-->
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>学校説明会 WebAR キャラクター体験</title>
+
+    <!-- A-Frame 読み込み -->
+    <script src="https://aframe.io/releases/1.4.2/aframe.min.js"></script>
+    <!-- Maya等のGLB内蔵アニメーションを再生するためのライブラリ読み込み -->
+    <script src="https://cdn.jsdelivr.net/gh/c-frame/aframe-extras@7.2.0/dist/aframe-extras.min.js"></script>
+
+    <style>
+        html, body {
+            margin: 0; padding: 0;
+            width: 100vw; height: 100vh; height: 100dvh;
+            overflow: hidden;
+            touch-action: manipulation;     /* 2回タップズーム防止 */
+            font-family: 'Helvetica Neue', Arial, sans-serif;
+            background-color: #000000;
+        }
+
+        /* 背面カメラ映像（全画面） */
+        #camera-bg {
+            position: fixed; top: 0; left: 0;
+            width: 100vw; height: 100vh; height: 100dvh;
+            object-fit: cover;
+            z-index: 1;
+        }
+
+        /* A-Frame 3D空間（背景透明） */
+        a-scene {
+            position: fixed !important; top: 0; left: 0;
+            width: 100vw !important; height: 100vh !important; height: 100dvh !important;
+            z-index: 2;
+        }
+
+        /* 戻るボタン（スタート画面より手前に常時表示） */
+        .btn-back {
+            position: fixed; top: 20px; left: 20px; z-index: 300;
+            background-color: rgba(0, 0, 0, 0.7); color: #ffffff;
+            padding: 10px 18px; border-radius: 20px; text-decoration: none;
+            font-weight: bold; font-size: 15px; border: 2px solid #ffffff;
+        }
+
+        /* キャラ切り替えボタン（右上） */
+        .char-selector {
+            position: fixed; top: 20px; right: 20px; z-index: 100;
+            display: flex; gap: 6px; background: rgba(255, 255, 255, 0.92);
+            padding: 6px; border-radius: 20px; box-shadow: 0 4px 12px rgba(0,0,0,0.2);
+        }
+        .char-btn {
+            background: transparent; color: #334155; border: none;
+            padding: 7px 11px; border-radius: 14px; font-weight: bold;
+            font-size: 13px; cursor: pointer;
+        }
+        .char-btn.active {
+            background: #2563eb; color: #ffffff;
+        }
+
+        /* セリフ吹き出し */
+        #speech-bubble {
+            position: fixed; top: 14%; left: 50%; transform: translateX(-50%);
+            background: #ffffff; color: #1e293b;
+            padding: 12px 22px; border-radius: 24px;
+            font-weight: bold; font-size: 16px;
+            box-shadow: 0 6px 20px rgba(0,0,0,0.25);
+            border: 3px solid #3b82f6;
+            z-index: 90; opacity: 0; pointer-events: none;
+            transition: opacity 0.2s, transform 0.2s;
+            white-space: nowrap;
+        }
+        #speech-bubble.show {
+            opacity: 1;
+            transform: translateX(-50%) translateY(-6px);
+        }
+
+        /* ARスタート画面 */
+        #start-overlay {
+            position: fixed; top: 0; left: 0;
+            width: 100vw; height: 100vh; height: 100dvh;
+            background: rgba(15, 23, 42, 0.85);
+            backdrop-filter: blur(6px);
+            z-index: 200;
+            display: flex; flex-direction: column;
+            align-items: center; justify-content: center;
+            color: white; text-align: center; padding: 20px; box-sizing: border-box;
+        }
+        .start-btn {
+            background: linear-gradient(135deg, #10b981, #059669);
+            color: white; border: none; border-radius: 30px;
+            padding: 16px 36px; font-size: 18px; font-weight: bold;
+            box-shadow: 0 8px 25px rgba(16, 185, 129, 0.5);
+            cursor: pointer; margin-top: 20px;
+        }
+
+        /* 下部コントロール（正面リセット ＆ シャッターボタン） */
+        .bottom-controls {
+            position: fixed; bottom: 84px; left: 50%; transform: translateX(-50%);
+            display: flex; align-items: center; gap: 16px; z-index: 300;
+        }
+        .reset-btn {
+            background: rgba(15, 23, 42, 0.78); color: white;
+            border: 1.5px solid rgba(255,255,255,0.8); border-radius: 22px;
+            padding: 10px 16px; font-size: 13px; font-weight: bold;
+            cursor: pointer;
+        }
+        .shutter-btn {
+            width: 64px; height: 64px; border-radius: 50%;
+            background: #ffffff; border: 4px solid #3b82f6;
+            box-shadow: 0 4px 18px rgba(0, 0, 0, 0.35);
+            font-size: 26px; cursor: pointer;
+            display: flex; align-items: center; justify-content: center;
+            transition: transform 0.1s;
+        }
+        .shutter-btn:active {
+            transform: scale(0.9);
+        }
+
+        /* 下部ガイドバー */
+        .guide-bar {
+            position: fixed; bottom: 18px; left: 50%; transform: translateX(-50%);
+            width: 88%; max-width: 360px;
+            background: rgba(255, 255, 255, 0.92);
+            padding: 9px 14px; border-radius: 18px;
+            text-align: center; font-size: 12px; color: #475569;
+            box-shadow: 0 4px 15px rgba(0,0,0,0.15); z-index: 90;
+        }
+
+        /* シャッター時のフラッシュ演出 */
+        #flash-effect {
+            position: fixed; top: 0; left: 0; width: 100vw; height: 100vh;
+            background: #ffffff; opacity: 0; pointer-events: none;
+            z-index: 400; transition: opacity 0.25s ease-out;
+        }
+
+        /* 撮影した写真のプレビューモーダル */
+        #photo-modal {
+            position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; height: 100dvh;
+            background: rgba(0, 0, 0, 0.85); backdrop-filter: blur(5px);
+            z-index: 500; display: none; flex-direction: column;
+            align-items: center; justify-content: center; padding: 20px; box-sizing: border-box;
+        }
+        #photo-preview-img {
+            max-width: 85%; max-height: 62vh;
+            border-radius: 16px; border: 4px solid #ffffff;
+            box-shadow: 0 10px 30px rgba(0,0,0,0.5);
+        }
+        .modal-actions {
+            display: flex; gap: 12px; margin-top: 18px; width: 85%; max-width: 320px;
+        }
+        .modal-btn {
+            flex: 1; padding: 12px; border: none; border-radius: 14px;
+            font-weight: bold; font-size: 14px; cursor: pointer; text-align: center; text-decoration: none;
+        }
+    </style>
+</head>
+<body>
+
+    <!-- カメラ映像背景 -->
+    <video id="camera-bg" autoplay playsinline muted></video>
+
+    <!-- シャッターフラッシュ用 -->
+    <div id="flash-effect"></div>
+
+    <!-- スタートオーバーレイ -->
+    <div id="start-overlay">
+        <div style="font-size: 48px; margin-bottom: 10px;">📱✨</div>
+        <h2 style="margin: 0 0 10px; font-size: 22px;">ARキャラクター召喚！</h2>
+        <p style="margin: 0; font-size: 14px; color: #cbd5e1; line-height: 1.6;">
+            カメラを机や目の前に向けて、<br>3Dキャラクターと遊んで写真を撮ろう！
+        </p>
+        <button class="start-btn" onclick="initARExperience()">📷 ARをスタートする</button>
+    </div>
+
+    <a href="menu.html" class="btn-back">← 戻る</a>
+
+    <!-- 5学科のキャラクター切り替え -->
+    <div class="char-selector">
+        <button class="char-btn" onclick="selectChar('1f', this)">1F</button>
+        <button class="char-btn" onclick="selectChar('2f', this)">2F</button>
+        <button class="char-btn" onclick="selectChar('3f', this)">3F</button>
+        <button class="char-btn active" onclick="selectChar('4f', this)">4F</button>
+        <button class="char-btn" onclick="selectChar('5f', this)">5F</button>
+    </div>
+
+    <!-- タップ時のセリフ吹き出し -->
+    <div id="speech-bubble">こんにちは！</div>
+
+    <!-- A-Frame 3D空間（preserveDrawingBuffer: true で記念撮影に対応） -->
+    <a-scene
+        id="ar-scene"
+        embedded
+        renderer="alpha: true; colorManagement: true; antialias: true; preserveDrawingBuffer: true;"
+        vr-mode-ui="enabled: false"
+        device-orientation-permission-ui="enabled: false">
+
+        <a-entity id="camera-rig" position="0 0 0">
+            <a-camera id="main-camera" position="0 1.2 3.2" look-controls="enabled: true; touchEnabled: false; magicWindowTrackingEnabled: true;"></a-camera>
+        </a-entity>
+
+        <!-- 立体感を出すライティング -->
+        <a-entity light="type: ambient; color: #ffffff; intensity: 1.5;"></a-entity>
+        <a-entity light="type: directional; color: #ffffff; intensity: 1.4;" position="2 4 3"></a-entity>
+        <a-entity light="type: directional; color: #bfdbfe; intensity: 0.6;" position="-2 1 -2"></a-entity>
+
+        <!-- 3Dキャラクター親グループ -->
+        <a-entity id="char-root" position="0 0.2 0" rotation="0 0 0">
+            <!-- キャラクター本体（4Fの最新モデル zyougi_saisin.glb・スケール10.0・内蔵アニメ再生設定） -->
+            <a-entity
+                id="char-entity"
+                gltf-model="maya/zyougi_saisin.glb"
+                position="0 0.2 0"
+                scale="10.0 10.0 10.0"
+                animation-mixer="clip: *; loop: repeat;"
+                animation__float="property: position; from: 0 0.2 0; to: 0 0.32 0; dir: alternate; dur: 1400; loop: true; easing: easeInOutSine">
+            </a-entity>
+
+            <!-- キラキラパーティクル生成用コンテナ -->
+            <a-entity id="sparkle-container" position="0 0.5 0"></a-entity>
+
+            <!-- 足元の落ち影 -->
+            <a-circle
+                position="0 -0.15 0"
+                rotation="-90 0 0"
+                radius="0.55"
+                material="color: #000000; opacity: 0.28; transparent: true; shader: flat;">
+            </a-circle>
+        </a-entity>
+    </a-scene>
+
+    <!-- 正面に呼び戻す ＆ シャッターボタン -->
+    <div class="bottom-controls">
+        <button class="reset-btn" onclick="recenterCharacter()">🎯 正面に呼ぶ</button>
+        <button class="shutter-btn" onclick="takeARPhoto()" title="記念撮影">📸</button>
+    </div>
+
+    <div class="guide-bar">
+        👆 <b>画面タップ</b>でジャンプ＆キラキラ！<br>
+        📸 ボタンでキャラと一緒に記念撮影できるよ
+    </div>
+
+    <!-- 撮影した写真のプレビューモーダル -->
+    <div id="photo-modal">
+        <p style="color: #ffffff; font-weight: bold; font-size: 16px; margin: 0 0 12px;">✨ 記念写真が撮れました！</p>
+        <img id="photo-preview-img" src="" alt="AR記念写真">
+        <p style="color: #cbd5e1; font-size: 12px; margin: 10px 0 0;">「保存する」→「画像を保存」でカメラロールに入ります</p>
+        <div class="modal-actions">
+            <button class="modal-btn" style="background: #64748b; color: white;" onclick="closePhotoModal()">閉じる</button>
+            <button id="photo-download-btn" class="modal-btn" style="background: #10b981; color: white;" onclick="savePhotoSmoothly()">💾 保存する</button>
+        </div>
+    </div>
+
+<script>
+    const charData = {
+        '1f': {
+            model: 'maya/kougyo2.glb',
+            scale: 0.16,
+            title: '1F 電子機械科',
+            lines: ['電子機械科へようこそ！', 'ロボットやものづくりが学べるよ！', 'ピョコン！']
+        },
+        '2f': {
+            model: 'maya/syokutyou.glb',
+            scale: 3,
+            title: '2F 食物調理科',
+            lines: ['食物調理科だよ！', '本格的な料理とお菓子が作れるよ！', 'おいしくな〜れ！']
+        },
+        '3f': {
+            model: 'maya/keito.glb',
+            scale: 10,
+            title: '3F 服飾デザイン科',
+            lines: ['服飾デザイン科へようこそ！', '衣装制作やファッションショーがあるよ！', 'くるっ♪']
+        },
+        '4f': {
+            model: 'maya/zyougi_saisin.glb',
+            scale: 10.0,
+            title: '4F 情報技術科',
+            lines: ['情報技術科だよ！', 'このARアプリもプログラミングで作ったよ！', 'ナイスぷっしゅ！']
+        },
+        '5f': {
+            model: 'maya/syougyou3.glb',
+            scale: 0.16,
+            title: '5F 情報処理・流通経済科',
+            lines: ['情報処理・流通経済科だよ！', 'ビジネスやパソコンスキルが身につくよ！', 'いらっしゃいませ！']
+        }
+    };
+    //画面に配置されてるパーツに変数を入れる
+    const charRoot = document.getElementById('char-root');                  //画面に表示する3Dキャラ等の本体
+    const charEntity = document.getElementById('char-entity');              //画面に表示する3Dキャラ等の土台
+    const sparkleContainer = document.getElementById('sparkle-container');  //キラキラするエフェクトを表示させる場所
+    const mainCamera = document.getElementById('main-camera');              //画面を映すARカメラ
+    const bubble = document.getElementById('speech-bubble');                //吹き出し
+
+    //アプリを動かしている時の「今の状態」を記憶しておく箱
+    let currentKey = '4f';                      //最初に表示するキャラ設定
+    let currentScale = charData['4f'].scale;    //キャラの現在の大きさ
+    let currentRotY = 0;                        //横の回転速度
+    let bubbleTimer = null;                     //キャラのセリフを自動で消すための「タイマー」を入れる箱
+    let isReacting = false;                     //キャラがタッチされて反応中かどうかを判定する。*フラグ連打されて動きがおかしくなるのを防ぐため
+    let audioCtx = null;                        //タップしたときなどに効果音を鳴らすための（Web Audio API）を入れておく箱
+    let latestPhotoCanvas = null;               //記念撮影ボタンなどを押したときに、最後に撮影した写真データを一時保存しておく箱
+
+    // 効果音をWeb Audio APIで生成
+    function playTapSound() {
+        try {               //エラーが起きた際にアプリ全体が止まらないようにする。
+            //AudioContextが作られていなければ新しく作る
+            if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+            //スマホなどで音が一時停止状態になっていたら、再生できるように再開させる。
+            if (audioCtx.state === 'suspended') audioCtx.resume();
+
+            //音の高さを作る部品
+            const osc = audioCtx.createOscillator();
+            //音の大きさを調節する部品
+            const gain = audioCtx.createGain();
+            //音の種類を（サイン波）に設定。
+            osc.type = 'sine';
+            osc.frequency.setValueAtTime(587.33, audioCtx.currentTime);
+            osc.frequency.setValueAtTime(880.00, audioCtx.currentTime + 0.08);
+
+            gain.gain.setValueAtTime(0.18, audioCtx.currentTime);
+            gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + 0.28);
+
+            //音を作る部品→音量調節→スピーカーの順番につなぐ。
+            osc.connect(gain);
+            gain.connect(audioCtx.destination);
+            //音を鳴らし始める。
+            osc.start();
+            osc.stop(audioCtx.currentTime + 0.28);
+        } catch (e) {}
+    }
+
+    //シャッター音関数
+    function playShutterSound() {
+        try {
+            //AudioContextが未作成なら新しく作る
+            if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+            //スマホ等で音声機能が止まっていたら起こす
+            if (audioCtx.state === 'suspended') audioCtx.resume();
+
+            //オシレーター(音を作る装置)とゲイン(音量を調整する装置)を用意
+            const osc = audioCtx.createOscillator();
+            const gain = audioCtx.createGain();
+
+            //音の波形を三角波に設定
+            osc.type = 'triangle';
+
+            //音の高さを最初は高い音(1200hz)に設定
+            osc.frequency.setValueAtTime(1200, audioCtx.currentTime);
+
+            //0.12秒かけて低い音(300hz)へ一気に下げる
+            osc.frequency.exponentialRampToValueAtTime(300, audioCtx.currentTime + 0.12);
+
+            //音量を最初は0.25にセット
+            gain.gain.setValueAtTime(0.25, audioCtx.currentTime);
+
+            //0.12秒かけて音量をほぼゼロまで絞ってフェードアウトさせる
+            gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + 0.12);
+
+            //装置同士を(音を作る → 音量調整 → スピーカー出力)の順につなぐ
+            osc.connect(gain);
+            gain.connect(audioCtx.destination);
+
+            //音を鳴らし始めて、0.12秒後に停止する
+            osc.start();
+            osc.stop(audioCtx.currentTime + 0.12);
+        } catch (e) {}
+            //ブラウザの制限などで音が鳴らせなくてもエラーで止まらないように無視する。
+    }
+
+    // カメラ起動 ＆ iPhoneジャイロセンサー許可
+    async function initARExperience() {
+        //背景にカメラ映像を映すvideoタグと、オーバーレイを取得
+
+        const video = document.getElementById('camera-bg');
+        const overlay = document.getElementById('start-overlay');
+
+
+        //１ 効果音用の音声エンジンをユーザーのタップ操作を認識したら準備する
+        try {
+            if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+        } catch (e) {}
+
+        //２ iphone(IOS)の場合、スマホの傾きを使うためのダイアログを出す
+        if (typeof DeviceOrientationEvent !== 'undefined' && typeof DeviceOrientationEvent.requestPermission === 'function') {
+            try {
+                await DeviceOrientationEvent.requestPermission();
+            } catch (e) {}
+        }
+
+        //３ スマホの背面カメラを起動して背景に映す
+        try {
+            const stream = await navigator.mediaDevices.getUserMedia({
+                video: { facingMode: 'environment' },
+                audio: false
+            });
+
+            //取得したカメラ映像をvideoタグに入れる
+            video.srcObject = stream;
+
+            //スタート画面を非表示にしてAR画面を見せる
+            overlay.style.display = 'none';
+
+            //キャラクターを画面中央に配置し直す
+            recenterCharacter();
+
+            //最初のセリフを吹き出しに表示する
+            showSpeech('タップして話しかけてみてね！');
+        } catch (err) {
+            //カメラが拒否されたり使えなかった場合は警告メッセージを出す
+            alert('カメラの起動が許可されませんでした。ブラウザのカメラ設定を許可してください。');
+        }
+    }
+
+    // キャラクターを今スマホが向いている正面の位置に配置し直す
+    function recenterCharacter() {
+        //A-frameのカメラの3D情報を取得(なければ中断)
+        const camObj = mainCamera.object3D;
+        if (!camObj) return;
+
+        //カメラの回転データを扱いやすいX・Y・Zの角度に変換
+        const euler = new THREE.Euler().setFromQuaternion(camObj.quaternion, 'YXZ');
+
+        //左右の首振り角度だけを取り出す
+        const yaw = euler.y;
+
+        //カメラからキャラクターまでの距離
+        const distance = 3.2;
+
+        //三角関数(sin/cos)を使って、カメラの視線の「3.2m先」のX座標とZ座標を計算
+        const targetX = camObj.position.x - Math.sin(yaw) * distance;
+        const targetZ = camObj.position.z - Math.cos(yaw) * distance;
+
+        //計算した位置にキャラクターを移動させる
+        charRoot.setAttribute('position', `${targetX} 0.2 ${targetZ}`);
+
+        //ラジアンを０～３６０に変換して、現在の向きとして保存
+        currentRotY = THREE.MathUtils.radToDeg(yaw);
+
+        //キャラクターがカメラ側を向くようにＹ軸を回転させる
+        charRoot.setAttribute('rotation', `0 ${currentRotY} 0`);
+    }
+
+    // キャラクター切り替え
+    function selectChar(floorKey, btnEl) {                  //floorkey : 選ばれた階の目印 / btnEl : 実際に押されたボタン要素
+        // １ 今選択中の階と、そのキャラのデータ・基準サイズを更新して記憶しておく
+        currentKey = floorKey;
+        const data = charData[floorKey];
+        currentScale = data.scale;
+
+        // ２ 3D空間上のキャラクターを、新しい階のGLBモデルとサイズに差し替え、GLB内蔵アニメーションを再セットする
+        charEntity.removeAttribute('animation-mixer');
+        charEntity.setAttribute('gltf-model', data.model);
+        charEntity.setAttribute('scale', `${currentScale} ${currentScale} ${currentScale}`);
+        charEntity.setAttribute('animation-mixer', 'clip: *; loop: repeat;');
+
+        // ３ すべてのキャラ選択ボタンからactive(選択状態)をいったん外し、今押されたボタンだけを光らせる
+        document.querySelectorAll('.char-btn').forEach(b => b.classList.remove('active'));
+        if (btnEl) btnEl.classList.add('active');
+
+        // ４ 切り替え時の演出を実行 
+        spawnSparkles();
+        playTapSound();
+        showSpeech(data.lines[0]);
+    }
+
+    // 吹き出し表示
+    function showSpeech(text) {
+        // １ 吹き出し要素の中の文字を、渡された政府に書き換える
+        bubble.textContent = text;
+        // ２ CSSのshowクラスをつけて吹き出しを画面に表示させる。
+        bubble.classList.add('show');
+
+        // ３ 前のセリフ用の「2.4秒後に消すタイマー」がまだ動いていたら一時的にキャンセルする
+        clearTimeout(bubbleTimer);
+
+        // ４ 新しく2.4秒後にshowクラスを外して吹き出しを隠すタイマーをセット
+        bubbleTimer = setTimeout(() => {
+            bubble.classList.remove('show');
+        }, 2400);
+    }
+
+    // パーティクルを放射状に弾けさせる演出
+    function spawnSparkles() {
+
+        //パーティクルの色と発生させる個数
+        const colors = ['#facc15', '#38bdf8', '#f472b6', '#4ade80', '#fb923c'];
+        const count = 8;
+
+
+        //8個のパーティクルを1つずつ作って飛ばすループ
+        for (let i = 0; i < count; i++) {
+            //A-frameの八面体の3Dオブジェクトを新しく作る
+            const star = document.createElement('a-octahedron');
+
+            //360度を8等分した方向+少しのランダムのずれで飛び散る角度を決める
+            const angle = (Math.PI * 2 * i) / count + (Math.random() * 0.3);
+
+            //中心からどれくらい遠くまで飛ぶかをランダムに決める
+            const dist = 0.8 + Math.random() * 0.5;
+
+
+            //飛び散った先の最終地点を計算する
+            const endX = Math.cos(angle) * dist;
+
+            const endY = 0.3 + Math.random() * 0.8;
+            const endZ = Math.sin(angle) * dist;
+            //８個に対して５色のリストを順番に割り当てる
+            const color = colors[i % colors.length];
+            
+
+            //粒の大きさ・色・質感・初期位置の設定
+            star.setAttribute('radius', '0.07');
+            star.setAttribute('color', color);
+            star.setAttribute('material', 'shader: flat; opacity: 1; transparent: true;');
+            star.setAttribute('position', '0 0 0');
+
+            //アニメーション１ ： 中心から計算した到達地点へ0.5秒で移動
+            star.setAttribute('animation__move', {
+                property: 'position',
+                from: '0 0 0',
+                to: `${endX} ${endY} ${endZ}`,
+                dur: 500,
+                easing: 'easeOutQuad'
+            });
+
+            //アニメーション２ ： 0.5秒かけて透明度を１から０へ下げてスッと消す
+            star.setAttribute('animation__fade', {
+                property: 'material.opacity',
+                from: 1,
+                to: 0,
+                dur: 500,
+                easing: 'easeInQuad'
+            });
+
+            //アニメーション３ ： 0.5秒かけて１回転させる
+            star.setAttribute('animation__spin', {
+                property: 'rotation',
+                from: '0 0 0',
+                to: '360 360 0',
+                dur: 500
+            });
+
+            //キャラの足元にある専用コンテナに粒を追加して画面に出力させる
+            sparkleContainer.appendChild(star);
+
+            //演出が終わった直後に3Dオブジェクトを完全に削除する
+            setTimeout(() => {
+                if (star.parentNode) star.parentNode.removeChild(star);
+            }, 520);
+        }
+    }
+
+    // タップ時のリアクション
+    function reactCharacter() {
+        // １ すでにtrueなら何もしないで終了する
+        if (isReacting) return;
+        isReacting = true;
+
+        // ２ タップ効果音を鳴らして周りにパーティクルを飛ばす
+        playTapSound();
+        spawnSparkles();
+
+        // ３ ふわふわ浮くアニメーションを停止させる(位置アニメーションの衝突防止)
+        charEntity.removeAttribute('animation__float');
+
+        // ４ ジャンプアニメーションを設定
+        charEntity.setAttribute('animation__jump', {
+            property: 'position',
+            from: '0 0.2 0',
+            to: '0 0.9 0',
+            dur: 190,
+            dir: 'alternate',
+            loop: 1,
+            easing: 'easeOutQuad'
+        });
+
+        // ５ 1/2でジャンプと同時に横１回転をさせる。
+        const doSpin = Math.random() < 0.5;
+        if (doSpin) {
+            charEntity.setAttribute('animation__spin', {
+                property: 'rotation',
+                from: '0 0 0',
+                to: '0 360 0',
+                dur: 380,
+                easing: 'easeInOutQuad'
+            });
+        }
+
+        // ６ ジャンプと回転が終わる頃に元の待機状態に戻す
+        setTimeout(() => {
+
+            // 一時的なジャンプ・回転アニメーションを削除し、位置を向きを初期値にリセット
+            charEntity.removeAttribute('animation__jump');
+            charEntity.removeAttribute('animation__spin');
+            charEntity.setAttribute('position', '0 0.2 0');
+            charEntity.setAttribute('rotation', '0 0 0');
+
+            //上下に浮遊するアニメーションを再開させる
+            charEntity.setAttribute('animation__float', {
+                property: 'position',
+                from: '0 0.2 0',
+                to: '0 0.32 0',
+                dir: 'alternate',
+                dur: 1400,
+                loop: true,
+                easing: 'easeInOutSine'
+            });
+
+            //リアクション終了の合図をだす
+            isReacting = false;
+        }, 400);
+    }
+
+    // 記念撮影機能（カメラ背景 ＋ A-Frame 3D画面 ＋ 学科ロゴを合成）
+    function takeARPhoto() {
+        playShutterSound();
+
+        // 1. シャッターフラッシュ演出
+        const flash = document.getElementById('flash-effect');
+        if (flash) {
+            flash.style.opacity = '0.85';
+            setTimeout(() => { flash.style.opacity = '0'; }, 150);
+        }
+
+        try {
+            const video = document.getElementById('camera-bg');
+            const sceneEl = document.getElementById('ar-scene');
+
+            // 画面アスペクト比に合わせたキャンバスサイズを作成
+            const width = window.innerWidth * (window.devicePixelRatio || 1);
+            const height = window.innerHeight * (window.devicePixelRatio || 1);
+
+            const canvas = document.createElement('canvas');
+            canvas.width = width;
+            canvas.height = height;
+            const ctx = canvas.getContext('2d');
+
+            // 2. カメラ映像を描画（object-fit: cover と同じ比率で中央切り抜き）
+            if (video && video.readyState >= 2 && video.videoWidth > 0) {
+                const vw = video.videoWidth;
+                const vh = video.videoHeight;
+                const videoRatio = vw / vh;
+                const screenRatio = width / height;
+
+                let sx = 0, sy = 0, sWidth = vw, sHeight = vh;
+                if (videoRatio > screenRatio) {
+                    sWidth = vh * screenRatio;
+                    sx = (vw - sWidth) / 2;
+                } else {
+                    sHeight = vw / screenRatio;
+                    sy = (vh - sHeight) / 2;
+                }
+                ctx.drawImage(video, sx, sy, sWidth, sHeight, 0, 0, width, height);
+            }
+
+            // 3. A-Frameの3D画面を強制レンダリングして重ねる
+            if (sceneEl) {
+                if (sceneEl.renderer && sceneEl.object3D && sceneEl.camera) {
+                    sceneEl.renderer.render(sceneEl.object3D, sceneEl.camera);
+                }
+                if (sceneEl.canvas) {
+                    ctx.drawImage(sceneEl.canvas, 0, 0, width, height);
+                }
+            }
+
+            // 4. 右下に記念スタンプ風テキストを入れる
+            const scale = width / window.innerWidth;
+            const badgeText = `学校説明会 WebAR - ${charData[currentKey].title}`;
+            ctx.font = `bold ${Math.round(14 * scale)}px sans-serif`;
+            const textWidth = ctx.measureText(badgeText).width;
+            const padX = 12 * scale;
+            const boxH = 32 * scale;
+            const margin = 16 * scale;
+
+            ctx.fillStyle = 'rgba(15, 23, 42, 0.75)';
+            ctx.beginPath();
+            if (ctx.roundRect) {
+                ctx.roundRect(width - textWidth - padX * 2 - margin, height - boxH - margin, textWidth + padX * 2, boxH, 16 * scale);
+            } else {
+                ctx.rect(width - textWidth - padX * 2 - margin, height - boxH - margin, textWidth + padX * 2, boxH);
+            }
+            ctx.fill();
+
+            ctx.fillStyle = '#ffffff';
+            ctx.fillText(badgeText, width - textWidth - padX - margin, height - margin - 10 * scale);
+
+            // 5. プレビュー表示と保存用データの保持
+            latestPhotoCanvas = canvas;
+            const dataUrl = canvas.toDataURL('image/jpeg', 0.88);
+            document.getElementById('photo-preview-img').src = dataUrl;
+            document.getElementById('photo-modal').style.display = 'flex';
+
+        } catch (err) {
+            alert('撮影エラー: ' + err.message);
+        }
+    }
+
+    // 画面遷移せず、その場で「画像を保存」メニューを出す関数
+    function savePhotoSmoothly() {
+        if (!latestPhotoCanvas) return;
+
+        latestPhotoCanvas.toBlob(async (blob) => {
+            if (!blob) return;
+
+            const fileName = `school_ar_${currentKey}.jpg`;
+            const file = new File([blob], fileName, { type: 'image/jpeg' });
+
+            // スマホの共有メニュー（「画像を保存」が一発で出る）に対応している場合
+            if (navigator.canShare && navigator.canShare({ files: [file] })) {
+                try {
+                    await navigator.share({
+                        files: [file],
+                        title: '学校説明会 WebAR 記念写真'
+                    });
+                    return;
+                } catch (err) {
+                    // ユーザーが共有メニューをキャンセルした場合は何もしない
+                    if (err.name === 'AbortError') return;
+                }
+            }
+
+            // PCなど非対応ブラウザの場合は通常ダウンロード
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = fileName;
+            document.body.appendChild(a);
+            a.click();
+            document.body.removeChild(a);
+            setTimeout(() => URL.revokeObjectURL(url), 1000);
+        }, 'image/jpeg', 0.88);
+    }
+
+    function closePhotoModal() {
+        document.getElementById('photo-modal').style.display = 'none';
+    }
+
+    // 操作状態を覚えておくための変数
+    let touchStartX = 0;                //指が触れた最初のX座標
+    let isDragging = false;             //指を動かしたかどうか
+    let initialPinchDist = null;        //2本指で触れた時の「指と指の最初の距離」
+    let initialScale = currentScale;    //ピンチ操作を始めた瞬間のキャラのサイズ
+
+    // １ 画面に指が触れた瞬間(touchstart)の処理
+    document.addEventListener('touchstart', (e) => {
+        // ボタン、リンク、スタート画面、写真モーダルの上を触ったときは3D操作を反応させない
+        if (e.target.closest('button') || e.target.closest('a') || e.target.closest('#start-overlay') || e.target.closest('#photo-modal')) return;
+
+        if (e.touches.length === 1) {
+            //[1本指]触れたX座標を記録してfalseにセット
+            touchStartX = e.touches[0].clientX;
+            isDragging = false;
+        } else if (e.touches.length === 2) {
+            //[2本指]2本の指の横の差(dx)と縦の差(dy)から、直線距離を計算して記憶しておく
+            const dx = e.touches[0].clientX - e.touches[1].clientX;
+            const dy = e.touches[0].clientY - e.touches[1].clientY;
+            initialPinchDist = Math.hypot(dx, dy);
+            initialScale = currentScale;
+        }
+    }, { passive: true });
+
+    // ２ 画面に指を触れたまま動かしたとき(touchmobe)の処理
+    document.addEventListener('touchmove', (e) => {
+        if (e.target.closest('button') || e.target.closest('a') || e.target.closest('#start-overlay') || e.target.closest('#photo-modal')) return;
+
+        if (e.touches.length === 1) {
+            //[1本指スワイプ] 前フレームから横に何ピクセル動いたか(dx)を計算
+            const dx = e.touches[0].clientX - touchStartX;
+            //5ピクセル以上動いたら「タップではなくドラッグ」と判定する
+            if (Math.abs(dx) > 5) isDragging = true;
+
+            //動かした量(dx * 0.7度)だけキャラクターをＹ軸に回転させる
+            currentRotY += dx * 0.7;
+            charRoot.setAttribute('rotation', `0 ${currentRotY} 0`);
+            //次の計算するときのために現在の指の位置を更新させる
+            touchStartX = e.touches[0].clientX;
+        } else if (e.touches.length === 2 && initialPinchDist) {
+            //[2本指]現在の2本指の距離(dest)を計算し、最初の距離との比率で拡大率を出す
+            const dx = e.touches[0].clientX - e.touches[1].clientX;
+            const dy = e.touches[0].clientY - e.touches[1].clientY;
+            const dist = Math.hypot(dx, dy);
+            //基準サイズ(base)の「0.4~3倍」の範囲に収まるように制限
+            const base = charData[currentKey].scale;
+            currentScale = Math.min(Math.max(initialScale * (dist / initialPinchDist), base * 0.4), base * 3.0);
+            charEntity.setAttribute('scale', `${currentScale} ${currentScale} ${currentScale}`);
+        }
+    }, { passive: true });
+
+    // ３ 画面から指を話した瞬間(touchend)の処理
+    document.addEventListener('touchend', (e) => {
+        if (e.target.closest('button') || e.target.closest('a') || e.target.closest('#start-overlay') || e.target.closest('#photo-modal')) return;
+        //[ドラッグしていない]かつ[1本指操作]かつ[ピンチ中ではない] = 純粋なタップと判定する
+        if (!isDragging && e.changedTouches.length === 1 && !initialPinchDist) {            //キャラクターをジャンプさせて、セリフリストからランダムに1つ選んで吹き出しに出す
+            reactCharacter();
+            const lines = charData[currentKey].lines;
+            showSpeech(lines[Math.floor(Math.random() * lines.length)]);
+        }
+        //指が2本未満になったらピンチ操作の基準距離をリセットする
+        if (e.touches.length < 2) initialPinchDist = null;
+    });
+
+    // PC確認用クリック
+    document.addEventListener('click', (e) => {
+        if ('ontouchstart' in window) return;
+        if (e.target.closest('button') || e.target.closest('a') || e.target.closest('#start-overlay') || e.target.closest('#photo-modal')) return;
+        reactCharacter();
+        const lines = charData[currentKey].lines;
+        showSpeech(lines[Math.floor(Math.random() * lines.length)]);
+    });
+</script>
+</body>
+</html>
